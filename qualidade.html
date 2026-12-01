@@ -139,25 +139,25 @@
     window.addEventListener('offline', atualizarStatusRede);
     atualizarStatusRede();
 
-    const perguntas = [
-        { id: "p1", texto: "Etiqueta de passagem do motor em banco fim de linha" },
-        { id: "p2", texto: "Identificação metálica com SV do motor" },
-        { id: "p3", texto: "Motor com Óleo?" },
-        { id: "p4", texto: "Verificar se não há peças faltantes da DT" },
-        { id: "p5", texto: "As instrumentações estão coerentes com a TIV? (Identificadas)" },
-        { id: "p6", texto: "Verificar anotação de torques presentes no dossier" },
-        { id: "p7", texto: "Relatório de metrologia presente no dossier?" },
-        { id: "p8", texto: "Verificar ausência de vazamentos" },
-        { id: "p9", texto: "Verificar correta vedação do motor (Tampões)" },
-        { id: "p10", texto: "Verificar se há degradação nos conectores" },
-        { id: "p11", texto: "Registro das faces do motor" },
-        { id: "p12", texto: "Registro do número de série do motor" },
-        { id: "p13", texto: "Peças de kit T11+T12 separados/montados conforme solicitado?" },
-        { id: "p14", texto: "Motor precisa estar com polia do encoder montada?" },
-        { id: "p15", texto: "Realizado algum realinhamento não previsto na DT?" },
-        { id: "p16", texto: "Dossier está com todo o preenchimento ok?" }
-    ];
-
+ const perguntas = [
+    { id: "p1", texto: "Dossier está com todo o preenchimento ok?" },
+    { id: "p2", texto: "Relatório de metrologia presente no dossier?" },
+    { id: "p3", texto: "Verificar anotação de torques presentes no dossier" },
+    { id: "p4", texto: "Etiqueta de passagem do motor em banco fim de linha" },
+    { id: "p5", texto: "Etiqueta de identificação SE" },
+    { id: "p6", texto: "Motor com Óleo?" },
+    { id: "p7", texto: "Verificar correta vedação do motor (Tampões)" },
+    { id: "p8", texto: "Verificar se não há peças faltantes da DT" },
+    { id: "p9", texto: "As instrumentações estão coerentes com a TIV? (Identificadas)" },
+    { id: "p10", texto: "Registro das faces do motor" },
+    { id: "p11", texto: "Verificar ausência de vazamentos" },
+    { id: "p12", texto: "Registro do número de série do motor" },
+    { id: "p13", texto: "Identificação metálica com SV do motor" },
+    { id: "p14", texto: "Verificar se há degradação nos conectores" },
+    { id: "p15", texto: "Motor precisa estar com polia do encoder montada?" },
+    { id: "p16", texto: "Peças de kit T11+T12 separados/montados conforme solicitado?" },
+    { id: "p17", texto: "Realizado algum realinhamento não previsto na DT?" }
+];
     const area = document.getElementById("areaPerguntas");
     perguntas.forEach((p, index) => {
         arquivosMemoria[p.id] = [];
