@@ -92,10 +92,10 @@
         const request = store.getAll();
 
         request.onsuccess = function(event) {
-            todosDossies = event.target.result;
+            todosDossies = event.target.result || [];
             
             todosDossies.sort((a, b) => {
-                if(a.data_criacao && b.data_criacao) {
+                if (a.data_criacao && b.data_criacao) {
                     return b.data_criacao.localeCompare(a.data_criacao);
                 }
                 return 0;
@@ -103,6 +103,14 @@
 
             renderizarTabela(todosDossies);
         };
+    }
+
+    function buscarDossieEmMemoria(sv) {
+        return todosDossies.find(d => String(d.sv) === String(sv));
+    }
+
+    function escaparParaOnclick(valor) {
+        return String(valor).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     }
 
     function renderizarTabela(lista) {
@@ -118,12 +126,13 @@
             const dataInspecao = dossie.data_verificacao || "N/A";
             const inspetorNome = dossie.inspetor || "N/A";
             const backupFeito = Boolean(dossie.backup_sharepoint);
+            const svSeguro = escaparParaOnclick(dossie.sv);
 
             const botaoStatus = backupFeito
-                ? `<button type="button" class="btn btn-success btn-sm fw-bold rounded-pill px-3 shadow-sm btn-status-bkp" onclick="alternarStatusBackup('${dossie.sv}')" title="${dossie.data_backup ? 'Backup em ' + dossie.data_backup + ' - ' : ''}Clique para desmarcar">
+                ? `<button type="button" class="btn btn-success btn-sm fw-bold rounded-pill px-3 shadow-sm btn-status-bkp" onclick="alternarStatusBackup('${svSeguro}')" title="${dossie.data_backup ? 'Backup em ' + dossie.data_backup + ' - ' : ''}Clique para desmarcar">
                         Upload feito ✅
                    </button>`
-                : `<button type="button" class="btn btn-outline-warning text-dark btn-sm fw-bold rounded-pill px-3 shadow-sm btn-status-bkp" onclick="alternarStatusBackup('${dossie.sv}')" title="Clique para marcar como enviado ao SharePoint">
+                : `<button type="button" class="btn btn-outline-warning text-dark btn-sm fw-bold rounded-pill px-3 shadow-sm btn-status-bkp" onclick="alternarStatusBackup('${svSeguro}')" title="Clique para marcar como enviado ao SharePoint">
                         Pendente ⏳
                    </button>`;
             
@@ -135,13 +144,13 @@
                     <td class="text-muted small">${dossie.data_criacao || "N/A"}</td>
                     <td class="text-center">${botaoStatus}</td>
                     <td class="text-end" style="white-space: nowrap;">
-                        <button class="btn btn-info btn-sm fw-bold shadow-sm me-1 text-white" onclick="verResumoChecks('${dossie.sv}')" title="Ver Respostas">
+                        <button type="button" class="btn btn-info btn-sm fw-bold shadow-sm me-1 text-white" onclick="verResumoChecks('${svSeguro}')" title="Ver Respostas">
                             <i class="fas fa-eye"></i>
                         </button>
-                        <button class="btn btn-primary btn-sm fw-bold shadow-sm me-1" onclick="compartilharPDF('${dossie.sv}')" title="Enviar para SharePoint / OneDrive">
+                        <button type="button" class="btn btn-primary btn-sm fw-bold shadow-sm me-1" onclick="compartilharPDF('${svSeguro}')" title="Enviar para SharePoint / OneDrive">
                             <i class="fas fa-share-nodes"></i>
                         </button>
-                        <button class="btn btn-danger btn-sm fw-bold shadow-sm" onclick="baixarPDF('${dossie.sv}')" title="Baixar PDF">
+                        <button type="button" class="btn btn-danger btn-sm fw-bold shadow-sm" onclick="baixarPDF('${svSeguro}')" title="Baixar PDF">
                             <i class="fas fa-file-pdf"></i>
                         </button>
                     </td>
@@ -151,9 +160,12 @@
     }
 
     function atualizarStatusBackup(sv, novoStatus) {
+        const dossieMemoria = buscarDossieEmMemoria(sv);
+        const chaveReal = dossieMemoria ? dossieMemoria.sv : sv;
+
         const transaction = db.transaction(["historico_pdfs"], "readwrite");
         const store = transaction.objectStore("historico_pdfs");
-        const request = store.get(sv);
+        const request = store.get(chaveReal);
 
         request.onsuccess = function(event) {
             const dossie = event.target.result;
@@ -164,7 +176,7 @@
 
             const salvar = store.put(dossie);
             salvar.onsuccess = function() {
-                const idx = todosDossies.findIndex(d => d.sv === sv);
+                const idx = todosDossies.findIndex(d => String(d.sv) === String(sv));
                 if (idx !== -1) {
                     todosDossies[idx].backup_sharepoint = novoStatus;
                     todosDossies[idx].data_backup = dossie.data_backup;
@@ -175,7 +187,7 @@
     }
 
     function alternarStatusBackup(sv) {
-        const dossie = todosDossies.find(d => d.sv === sv);
+        const dossie = buscarDossieEmMemoria(sv);
         if (!dossie) return;
         atualizarStatusBackup(sv, !dossie.backup_sharepoint);
     }
@@ -184,7 +196,7 @@
         const termo = document.getElementById('buscaHistorico').value.toLowerCase();
         const listaFiltrada = todosDossies.filter(d => {
             const statusTexto = d.backup_sharepoint ? "upload feito ok" : "pendente";
-            return (d.sv && d.sv.toLowerCase().includes(termo)) ||
+            return (d.sv && String(d.sv).toLowerCase().includes(termo)) ||
                    (d.data_verificacao && d.data_verificacao.toLowerCase().includes(termo)) ||
                    (d.inspetor && d.inspetor.toLowerCase().includes(termo)) ||
                    statusTexto.includes(termo);
@@ -193,87 +205,86 @@
     }
 
     function verResumoChecks(sv) {
-        const transaction = db.transaction(["historico_pdfs"], "readonly");
-        const request = transaction.objectStore("historico_pdfs").get(sv);
+        const dossie = buscarDossieEmMemoria(sv);
+        const corpo = document.getElementById("corpoResumoChecks");
+        corpo.innerHTML = "";
 
-        request.onsuccess = function(event) {
-            const dossie = event.target.result;
-            const corpo = document.getElementById("corpoResumoChecks");
-            corpo.innerHTML = "";
-
-            if (!dossie || !dossie.respostas_texto) {
-                corpo.innerHTML = `<div class="alert alert-warning text-center">⚠️ Os dados deste checklist são antigos ou não foram guardados em modo texto. Baixe o PDF para visualizar.</div>`;
-            } else {
-                let htmlResumo = `<h6 class="fw-bold text-primary border-bottom pb-2 mb-3">SV: ${sv} | Inspetor: ${dossie.inspetor}</h6>`;
-                
-                Object.values(dossie.respostas_texto).forEach((r, i) => {
-                    let corBadge = r.resposta.includes("OK") ? "bg-success" : (r.resposta.includes("NOK") ? "bg-danger" : "bg-secondary");
-                    htmlResumo += `
-                        <div class="mb-3 p-3 bg-white border rounded shadow-sm">
-                            <p class="fw-bold mb-2 small text-dark">${i+1}. ${r.pergunta}</p>
-                            <span class="badge ${corBadge} fs-6 mb-2">${r.resposta}</span>
-                            <p class="text-muted small m-0 fst-italic">Obs: ${r.comentario || "Nenhuma"}</p>
-                        </div>
-                    `;
-                });
-                corpo.innerHTML = htmlResumo;
-            }
-            new bootstrap.Modal(document.getElementById('modalResumoChecks')).show();
-        };
+        if (!dossie || !dossie.respostas_texto) {
+            corpo.innerHTML = `<div class="alert alert-warning text-center">⚠️ Os dados deste checklist são antigos ou não foram guardados em modo texto. Baixe o PDF para visualizar.</div>`;
+        } else {
+            let htmlResumo = `<h6 class="fw-bold text-primary border-bottom pb-2 mb-3">SV: ${sv} | Inspetor: ${dossie.inspetor}</h6>`;
+            
+            Object.values(dossie.respostas_texto).forEach((r, i) => {
+                let corBadge = r.resposta.includes("OK") ? "bg-success" : (r.resposta.includes("NOK") ? "bg-danger" : "bg-secondary");
+                htmlResumo += `
+                    <div class="mb-3 p-3 bg-white border rounded shadow-sm">
+                        <p class="fw-bold mb-2 small text-dark">${i+1}. ${r.pergunta}</p>
+                        <span class="badge ${corBadge} fs-6 mb-2">${r.resposta}</span>
+                        <p class="text-muted small m-0 fst-italic">Obs: ${r.comentario || "Nenhuma"}</p>
+                    </div>
+                `;
+            });
+            corpo.innerHTML = htmlResumo;
+        }
+        new bootstrap.Modal(document.getElementById('modalResumoChecks')).show();
     }
 
     function baixarPDF(sv) {
-        const transaction = db.transaction(["historico_pdfs"], "readonly");
-        const store = transaction.objectStore("historico_pdfs");
-        const request = store.get(sv);
-
-        request.onsuccess = function(event) {
-            const dossie = event.target.result;
-            if (dossie && dossie.arquivo_pdf) {
-                const urlBlob = URL.createObjectURL(dossie.arquivo_pdf);
-                const link = document.createElement('a');
-                link.href = urlBlob;
-                link.download = `DOSSIE_QUALIDADE_SV_${sv}.pdf`;
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
-                URL.revokeObjectURL(urlBlob); 
-            } else {
-                alert("❌ Erro: O arquivo PDF não foi encontrado no banco de dados.");
-            }
-        };
+        const dossie = buscarDossieEmMemoria(sv);
+        if (dossie && dossie.arquivo_pdf) {
+            const svLimpo = String(sv).replace(/[^a-zA-Z0-9_-]/g, '_');
+            const urlBlob = URL.createObjectURL(dossie.arquivo_pdf);
+            const link = document.createElement('a');
+            link.href = urlBlob;
+            link.download = `DOSSIE_QUALIDADE_SV_${svLimpo}.pdf`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(urlBlob), 1000);
+        } else {
+            alert("❌ Erro: O arquivo PDF não foi encontrado no banco de dados.");
+        }
     }
 
     async function compartilharPDF(sv) {
-        const transaction = db.transaction(["historico_pdfs"], "readonly");
-        const store = transaction.objectStore("historico_pdfs");
-        const request = store.get(sv);
+        // Busca síncrona em memória para manter o gesto de clique ativo no celular/tablet
+        const dossie = buscarDossieEmMemoria(sv);
 
-        request.onsuccess = async function(event) {
-            const dossie = event.target.result;
-            if (dossie && dossie.arquivo_pdf) {
-                const nomeArquivoFinal = `DOSSIE_QUALIDADE_SV_${sv}.pdf`;
-                const arquivoFisico = new File([dossie.arquivo_pdf], nomeArquivoFinal, { type: 'application/pdf' });
+        if (!dossie || !dossie.arquivo_pdf) {
+            alert("❌ Erro: O arquivo PDF não foi encontrado no banco de dados.");
+            return;
+        }
 
-                if (navigator.canShare && navigator.canShare({ files: [arquivoFisico] })) {
-                    try {
-                        await navigator.share({
-                            files: [arquivoFisico],
-                            title: 'Dossiê de Qualidade',
-                            text: `Dossiê Finalizado - SV: ${sv}`
-                        });
-                        // Marca automaticamente como Upload feito ao concluir o compartilhamento
-                        atualizarStatusBackup(sv, true);
-                    } catch (error) {
-                        console.log("Compartilhamento cancelado", error);
-                    }
-                } else {
-                    alert("⚠️ O seu tablet não suporta compartilhar arquivos grandes desta forma. Utilize o botão para Baixar.");
-                }
-            } else {
-                alert("❌ Erro: O arquivo PDF não foi encontrado no banco de dados.");
+        const svLimpo = String(sv).replace(/[^a-zA-Z0-9_-]/g, '_');
+        const nomeArquivoFinal = `DOSSIE_QUALIDADE_SV_${svLimpo}.pdf`;
+        const arquivoFisico = new File([dossie.arquivo_pdf], nomeArquivoFinal, { type: 'application/pdf' });
+
+        if (!navigator.share) {
+            alert("⚠️ Este navegador não suporta compartilhamento direto (verifique se a página está em HTTPS). Iniciando download...");
+            baixarPDF(sv);
+            return;
+        }
+
+        const dadosCompartilhamento = { files: [arquivoFisico] };
+
+        if (navigator.canShare && !navigator.canShare(dadosCompartilhamento)) {
+            alert("⚠️ Este aparelho não permite compartilhar arquivos PDF diretamente por aqui. Iniciando download...");
+            baixarPDF(sv);
+            return;
+        }
+
+        try {
+            await navigator.share(dadosCompartilhamento);
+            atualizarStatusBackup(sv, true);
+        } catch (error) {
+            if (error && error.name === 'AbortError') {
+                // Usuário apenas fechou a janela de compartilhamento
+                return;
             }
-        };
+            console.error("Erro ao compartilhar PDF:", error);
+            alert(`⚠️ Falha ao abrir compartilhamento (${error.name || 'Erro'}). Iniciando download do PDF...`);
+            baixarPDF(sv);
+        }
     }
 </script>
 </body>
