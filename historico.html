@@ -10,11 +10,12 @@
         body { background-color: #f3f2f1; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
         .header-hist { background-color: #212529; color: white; padding: 20px; border-radius: 8px 8px 0 0; }
         .card-custom { background: white; border-radius: 8px; padding: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .btn-status-bkp { font-size: 0.8rem; white-space: nowrap; }
     </style>
 </head>
 <body class="p-4">
 
-<div class="container" style="max-width: 900px;">
+<div class="container" style="max-width: 960px;">
     <div class="header-hist shadow-sm mb-4 d-flex justify-content-between align-items-center">
         <div>
             <h3 class="fw-bold m-0"><i class="fas fa-archive me-2"></i> Histórico de Dossiês (Qualidade)</h3>
@@ -26,7 +27,7 @@
     <div class="card-custom mb-4">
         <div class="input-group input-group-lg shadow-sm">
             <span class="input-group-text bg-white"><i class="fas fa-search text-primary"></i></span>
-            <input type="text" id="buscaHistorico" class="form-control border-start-0" placeholder="Pesquisar por SV, Data ou Inspetor..." onkeyup="filtrarHistorico()">
+            <input type="text" id="buscaHistorico" class="form-control border-start-0" placeholder="Pesquisar por SV, Data, Inspetor ou Status (pendente / upload)..." onkeyup="filtrarHistorico()">
         </div>
     </div>
 
@@ -39,11 +40,12 @@
                         <th>Data Verificação</th>
                         <th>Inspetor</th>
                         <th>Gerado em</th>
+                        <th class="text-center">Backup SharePoint</th>
                         <th class="text-end">Ações</th>
                     </tr>
                 </thead>
                 <tbody id="tabelaHistorico">
-                    <tr><td colspan="5" class="text-center text-muted py-4">Carregando histórico do tablet...</td></tr>
+                    <tr><td colspan="6" class="text-center text-muted py-4">Carregando histórico do tablet...</td></tr>
                 </tbody>
             </table>
         </div>
@@ -81,7 +83,7 @@
 
     function carregarHistorico() {
         if (!db.objectStoreNames.contains("historico_pdfs")) {
-            document.getElementById('tabelaHistorico').innerHTML = `<tr><td colspan="5" class="text-center text-muted py-4">Nenhum dossiê foi finalizado ainda.</td></tr>`;
+            document.getElementById('tabelaHistorico').innerHTML = `<tr><td colspan="6" class="text-center text-muted py-4">Nenhum dossiê foi finalizado ainda.</td></tr>`;
             return;
         }
 
@@ -108,13 +110,22 @@
         tbody.innerHTML = "";
 
         if (lista.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="5" class="text-center text-muted py-4 fw-bold"><i class="fas fa-folder-open fs-3 d-block mb-2 text-secondary"></i>Nenhum dossiê encontrado.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-4 fw-bold"><i class="fas fa-folder-open fs-3 d-block mb-2 text-secondary"></i>Nenhum dossiê encontrado.</td></tr>`;
             return;
         }
 
         lista.forEach(dossie => {
             const dataInspecao = dossie.data_verificacao || "N/A";
             const inspetorNome = dossie.inspetor || "N/A";
+            const backupFeito = Boolean(dossie.backup_sharepoint);
+
+            const botaoStatus = backupFeito
+                ? `<button type="button" class="btn btn-success btn-sm fw-bold rounded-pill px-3 shadow-sm btn-status-bkp" onclick="alternarStatusBackup('${dossie.sv}')" title="${dossie.data_backup ? 'Backup em ' + dossie.data_backup + ' - ' : ''}Clique para desmarcar">
+                        Upload feito ✅
+                   </button>`
+                : `<button type="button" class="btn btn-outline-warning text-dark btn-sm fw-bold rounded-pill px-3 shadow-sm btn-status-bkp" onclick="alternarStatusBackup('${dossie.sv}')" title="Clique para marcar como enviado ao SharePoint">
+                        Pendente ⏳
+                   </button>`;
             
             tbody.innerHTML += `
                 <tr>
@@ -122,11 +133,12 @@
                     <td class="fw-bold">${dataInspecao}</td>
                     <td>${inspetorNome}</td>
                     <td class="text-muted small">${dossie.data_criacao || "N/A"}</td>
-                    <td class="text-end">
+                    <td class="text-center">${botaoStatus}</td>
+                    <td class="text-end" style="white-space: nowrap;">
                         <button class="btn btn-info btn-sm fw-bold shadow-sm me-1 text-white" onclick="verResumoChecks('${dossie.sv}')" title="Ver Respostas">
                             <i class="fas fa-eye"></i>
                         </button>
-                        <button class="btn btn-primary btn-sm fw-bold shadow-sm me-1" onclick="compartilharPDF('${dossie.sv}')" title="Enviar para OneDrive">
+                        <button class="btn btn-primary btn-sm fw-bold shadow-sm me-1" onclick="compartilharPDF('${dossie.sv}')" title="Enviar para SharePoint / OneDrive">
                             <i class="fas fa-share-nodes"></i>
                         </button>
                         <button class="btn btn-danger btn-sm fw-bold shadow-sm" onclick="baixarPDF('${dossie.sv}')" title="Baixar PDF">
@@ -138,12 +150,44 @@
         });
     }
 
+    function atualizarStatusBackup(sv, novoStatus) {
+        const transaction = db.transaction(["historico_pdfs"], "readwrite");
+        const store = transaction.objectStore("historico_pdfs");
+        const request = store.get(sv);
+
+        request.onsuccess = function(event) {
+            const dossie = event.target.result;
+            if (!dossie) return;
+
+            dossie.backup_sharepoint = novoStatus;
+            dossie.data_backup = novoStatus ? new Date().toLocaleString('pt-BR') : null;
+
+            const salvar = store.put(dossie);
+            salvar.onsuccess = function() {
+                const idx = todosDossies.findIndex(d => d.sv === sv);
+                if (idx !== -1) {
+                    todosDossies[idx].backup_sharepoint = novoStatus;
+                    todosDossies[idx].data_backup = dossie.data_backup;
+                }
+                filtrarHistorico();
+            };
+        };
+    }
+
+    function alternarStatusBackup(sv) {
+        const dossie = todosDossies.find(d => d.sv === sv);
+        if (!dossie) return;
+        atualizarStatusBackup(sv, !dossie.backup_sharepoint);
+    }
+
     function filtrarHistorico() {
         const termo = document.getElementById('buscaHistorico').value.toLowerCase();
         const listaFiltrada = todosDossies.filter(d => {
+            const statusTexto = d.backup_sharepoint ? "upload feito ok" : "pendente";
             return (d.sv && d.sv.toLowerCase().includes(termo)) ||
                    (d.data_verificacao && d.data_verificacao.toLowerCase().includes(termo)) ||
-                   (d.inspetor && d.inspetor.toLowerCase().includes(termo));
+                   (d.inspetor && d.inspetor.toLowerCase().includes(termo)) ||
+                   statusTexto.includes(termo);
         });
         renderizarTabela(listaFiltrada);
     }
@@ -218,6 +262,8 @@
                             title: 'Dossiê de Qualidade',
                             text: `Dossiê Finalizado - SV: ${sv}`
                         });
+                        // Marca automaticamente como Upload feito ao concluir o compartilhamento
+                        atualizarStatusBackup(sv, true);
                     } catch (error) {
                         console.log("Compartilhamento cancelado", error);
                     }
