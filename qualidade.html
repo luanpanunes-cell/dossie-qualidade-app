@@ -580,7 +580,7 @@
             const div = document.createElement('div');
             div.className = 'thumb-container';
             div.innerHTML = `
-                <img src="${base64Src}" onerror="this.src='data:image/svg+xml;utf8,<svg xmlns=\\'http://www.w3.org/2000/svg\\' viewBox=\\'0 0 100 100\\'><text x=\\'25\\' y=\\'55\\' font-size=\\'40\\'>❓</text></svg>'" onclick="verFotoModal('${base64Src}')">
+                <img src="${base64Src}" onerror="this.src='data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 100 100\'><text x=\'25\' y=\'55\' font-size=\'40\'>❓</text></svg>'" onclick="verFotoModal('${base64Src}')">
                 <button type="button" class="thumb-remove" onclick="removerFoto('${perguntaId}', '${uidSeguro}')"><i class="fas fa-times"></i></button>
             `;
             container.appendChild(div);
@@ -663,6 +663,15 @@
                 });
             }
         };
+    }
+
+    function salvarRegistroHistorico(registro) {
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(["historico_pdfs"], "readwrite");
+            tx.objectStore("historico_pdfs").put(registro);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+        });
     }
 
     async function gerarPDFOffline() {
@@ -772,9 +781,11 @@
                 inspetor: document.getElementById('identificacao_se').value,
                 arquivo_pdf: pdfBlob,
                 data_criacao: new Date().toLocaleString('pt-BR'),
-                respostas_texto: respostasExport
+                respostas_texto: respostasExport,
+                backup_sharepoint: false,
+                data_backup: null
             };
-            db.transaction(["historico_pdfs"], "readwrite").objectStore("historico_pdfs").put(registroHistorico);
+            await salvarRegistroHistorico(registroHistorico);
 
             const arquivoFisico = new File([pdfBlob], nomeArquivoFinal, { type: 'application/pdf' });
 
@@ -785,6 +796,10 @@
                         title: 'Dossiê de Qualidade',
                         text: `Dossiê Finalizado - SV: ${sv}`
                     });
+                    // Compartilhamento concluído: já grava como Upload feito ✅
+                    registroHistorico.backup_sharepoint = true;
+                    registroHistorico.data_backup = new Date().toLocaleString('pt-BR');
+                    await salvarRegistroHistorico(registroHistorico);
                     apagarRascunhoAoFinalizar(sv);
                 } catch (error) {
                     doc.save(nomeArquivoFinal);
@@ -793,13 +808,17 @@
                 }
             } else {
                 doc.save(nomeArquivoFinal);
-                alert(`✅ Guardado em Downloads: ${nomeArquivoFinal}\n\nEnvie manualmente para o OneDrive.`);
+                alert(`✅ Guardado em Downloads: ${nomeArquivoFinal}
+
+Envie manualmente para o OneDrive.`);
                 apagarRascunhoAoFinalizar(sv);
             }
 
         } catch (error) {
             console.error(error);
-            alert(`❌ Falha no Processamento:\n\n${error.message}`);
+            alert(`❌ Falha no Processamento:
+
+${error.message}`);
         }
 
         btn.innerHTML = '<i class="fas fa-file-pdf me-2"></i> FINALIZAR E COMPARTILHAR PDF';
