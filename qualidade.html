@@ -105,9 +105,14 @@
                     <span class="badge bg-primary me-2" id="contadorFotosCamera">0 fotos</span>
                     <span class="small fw-bold" id="tituloCameraPergunta">Câmera</span>
                 </div>
-                <button type="button" class="btn btn-outline-light btn-sm fw-bold" onclick="fecharCameraContinua()">
-                    <i class="fas fa-times me-1"></i> Concluir / Sair
-                </button>
+                <div class="d-flex gap-2">
+                    <button type="button" id="btnTrocarLente" class="btn btn-outline-info btn-sm fw-bold d-none" onclick="trocarLenteCamera()">
+                        <i class="fas fa-sync-alt me-1"></i> Lente
+                    </button>
+                    <button type="button" class="btn btn-outline-light btn-sm fw-bold" onclick="fecharCameraContinua()">
+                        <i class="fas fa-times me-1"></i> Concluir / Sair
+                    </button>
+                </div>
             </div>
 
             <!-- Área de Vídeo / Pré-visualização -->
@@ -163,6 +168,8 @@
     let perguntaCameraAtual = null;
     let fotoTemporariaBase64 = null;
     let modalCameraInstancia = null;
+    let lentesTraseiras = [];
+    let indiceLenteAtual = 0;
 
     const requestDB = indexedDB.open("QualidadeDB", 2);
 
@@ -253,8 +260,25 @@
     document.getElementById('data_verificacao').valueAsDate = new Date();
 
     // ==========================================
-    // FUNÇÕES DA CÂMERA CONTÍNUA
+    // FUNÇÕES DA CÂMERA CONTÍNUA (COM LENTE 1X)
     // ==========================================
+    async function iniciarStreamPorDeviceId(deviceId) {
+        if (streamCamera) {
+            streamCamera.getTracks().forEach(track => track.stop());
+        }
+
+        const constraints = {
+            video: deviceId
+                ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+                : { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+            audio: false
+        };
+
+        streamCamera = await navigator.mediaDevices.getUserMedia(constraints);
+        const video = document.getElementById('videoCamera');
+        video.srcObject = streamCamera;
+    }
+
     async function abrirCameraContinua(perguntaId) {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             alert("⚠️ Este navegador não suporta câmera embutida (ou a página não está em HTTPS). Use o botão 'Galeria'.");
@@ -268,24 +292,51 @@
         document.getElementById('tituloCameraPergunta').innerText = pObj ? pObj.texto : "Câmera";
         atualizarContadorCamera();
 
-        // Reseta estado visual para modo vídeo ao vivo
         document.getElementById('videoCamera').classList.remove('d-none');
         document.getElementById('previewCaptura').classList.add('d-none');
         document.getElementById('controlesCaptura').classList.remove('d-none');
         document.getElementById('controlesConfirmacao').classList.add('d-none');
 
         try {
-            streamCamera = await navigator.mediaDevices.getUserMedia({
-                video: {
-                    facingMode: { ideal: "environment" },
-                    width: { ideal: 1920 },
-                    height: { ideal: 1080 }
-                },
-                audio: false
+            // 1. Pede permissão inicial (necessário para o navegador liberar os nomes das lentes)
+            const lenteSalva = localStorage.getItem('cameraPreferidaId');
+            await iniciarStreamPorDeviceId(lenteSalva || null);
+
+            // 2. Lista todas as câmeras disponíveis no tablet
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            const cameras = devices.filter(d => d.kind === 'videoinput');
+
+            // Filtra apenas câmeras traseiras (remove frontal/user)
+            lentesTraseiras = cameras.filter(c => {
+                const nome = (c.label || "").toLowerCase();
+                return !nome.includes('front') && !nome.includes('frontal') && !nome.includes('user');
             });
 
-            const video = document.getElementById('videoCamera');
-            video.srcObject = streamCamera;
+            if (lentesTraseiras.length === 0) lentesTraseiras = cameras;
+
+            // Mostra o botão "Lente" se houver mais de 1 câmera traseira
+            const btnLente = document.getElementById('btnTrocarLente');
+            if (lentesTraseiras.length > 1) {
+                btnLente.classList.remove('d-none');
+            } else {
+                btnLente.classList.add('d-none');
+            }
+
+            // 3. Se não havia lente salva, tenta selecionar automaticamente a lente 1x principal
+            if (!lenteSalva && lentesTraseiras.length > 1) {
+                const idxPrincipal = lentesTraseiras.findIndex(c => {
+                    const nome = (c.label || "").toLowerCase();
+                    return !nome.includes('ultra') && !nome.includes('0.5') && !nome.includes('macro') && !nome.includes('tele');
+                });
+
+                indiceLenteAtual = idxPrincipal >= 0 ? idxPrincipal : 0;
+                const deviceEscolhido = lentesTraseiras[indiceLenteAtual].deviceId;
+                await iniciarStreamPorDeviceId(deviceEscolhido);
+                localStorage.setItem('cameraPreferidaId', deviceEscolhido);
+            } else if (lenteSalva) {
+                const idxSalvo = lentesTraseiras.findIndex(c => c.deviceId === lenteSalva);
+                indiceLenteAtual = idxSalvo >= 0 ? idxSalvo : 0;
+            }
 
             if (!modalCameraInstancia) {
                 modalCameraInstancia = new bootstrap.Modal(document.getElementById('modalCameraContinua'));
@@ -293,7 +344,21 @@
             modalCameraInstancia.show();
         } catch (err) {
             console.error("Erro ao abrir câmera:", err);
-            alert("❌ Não foi possível acessar a câmera. Verifique se a permissão foi concedida ao navegador.");
+            localStorage.removeItem('cameraPreferidaId');
+            alert("❌ Não foi possível acessar a câmera. Tente novamente ou verifique a permissão do navegador.");
+        }
+    }
+
+    async function trocarLenteCamera() {
+        if (lentesTraseiras.length <= 1) return;
+        indiceLenteAtual = (indiceLenteAtual + 1) % lentesTraseiras.length;
+        const novoDeviceId = lentesTraseiras[indiceLenteAtual].deviceId;
+
+        try {
+            await iniciarStreamPorDeviceId(novoDeviceId);
+            localStorage.setItem('cameraPreferidaId', novoDeviceId);
+        } catch (err) {
+            console.error("Erro ao trocar lente:", err);
         }
     }
 
@@ -322,7 +387,6 @@
         canvas.width = 0;
         canvas.height = 0;
 
-        // Mostra pré-visualização e botões Repetir / OK
         const imgPreview = document.getElementById('previewCaptura');
         imgPreview.src = fotoTemporariaBase64;
         video.classList.add('d-none');
@@ -351,7 +415,6 @@
             salvarRascunho();
             atualizarContadorCamera();
         }
-        // Volta imediatamente para a câmera ao vivo para a próxima foto
         repetirFotoCamera();
     }
 
