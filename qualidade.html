@@ -23,6 +23,13 @@
         
         #statusConexao { font-size: 0.85rem; padding: 5px 10px; border-radius: 20px; font-weight: bold; }
         .loading-text { font-size: 0.85rem; color: #0d6efd; font-weight: bold; margin-top: 5px; }
+
+        /* Estilos da Câmera Contínua */
+        #modalCameraContinua .modal-content { background-color: #000; color: #fff; height: 100vh; border-radius: 0; }
+        .camera-viewport { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #000; }
+        #videoCamera, #previewCaptura { max-width: 100%; max-height: 100%; object-fit: contain; }
+        .btn-disparar { width: 72px; height: 72px; border-radius: 50%; border: 4px solid #fff; background-color: #dc3545; box-shadow: 0 0 12px rgba(255,255,255,0.4); }
+        .btn-disparar:active { transform: scale(0.92); }
     </style>
 </head>
 <body class="p-4">
@@ -88,6 +95,49 @@
     </form>
 </div>
 
+<!-- Modal Câmera Contínua (Tela Cheia) -->
+<div class="modal fade" id="modalCameraContinua" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog modal-fullscreen">
+        <div class="modal-content d-flex flex-column">
+            <!-- Barra Superior -->
+            <div class="d-flex justify-content-between align-items-center p-3 bg-dark border-bottom border-secondary">
+                <div class="text-truncate me-2">
+                    <span class="badge bg-primary me-2" id="contadorFotosCamera">0 fotos</span>
+                    <span class="small fw-bold" id="tituloCameraPergunta">Câmera</span>
+                </div>
+                <button type="button" class="btn btn-outline-light btn-sm fw-bold" onclick="fecharCameraContinua()">
+                    <i class="fas fa-times me-1"></i> Concluir / Sair
+                </button>
+            </div>
+
+            <!-- Área de Vídeo / Pré-visualização -->
+            <div class="camera-viewport">
+                <video id="videoCamera" autoplay playsinline muted></video>
+                <img id="previewCaptura" class="d-none" alt="Pré-visualização da foto">
+            </div>
+
+            <!-- Barra Inferior: Modo Captura -->
+            <div id="controlesCaptura" class="p-3 bg-dark border-top border-secondary text-center">
+                <button type="button" class="btn-disparar" onclick="capturarFotoCamera()" title="Tirar Foto">
+                    <i class="fas fa-camera text-white fs-4"></i>
+                </button>
+            </div>
+
+            <!-- Barra Inferior: Modo Confirmação (Repetir / OK) -->
+            <div id="controlesConfirmacao" class="p-3 bg-dark border-top border-secondary d-none">
+                <div class="d-flex justify-content-center gap-3">
+                    <button type="button" class="btn btn-outline-warning btn-lg fw-bold px-4" onclick="repetirFotoCamera()">
+                        <i class="fas fa-redo me-2"></i> Repetir
+                    </button>
+                    <button type="button" class="btn btn-success btn-lg fw-bold px-4" onclick="confirmarFotoCamera()">
+                        <i class="fas fa-check me-2"></i> OK (Próxima)
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Modal Foto Zoom -->
 <div class="modal fade" id="modalFotoZoom" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered modal-lg">
@@ -106,7 +156,13 @@
 <script>
     let db;
     let arquivosMemoria = {};
-    let finalizando = false; 
+    let finalizando = false;
+
+    // Variáveis da Câmera Contínua
+    let streamCamera = null;
+    let perguntaCameraAtual = null;
+    let fotoTemporariaBase64 = null;
+    let modalCameraInstancia = null;
 
     const requestDB = indexedDB.open("QualidadeDB", 2);
 
@@ -139,25 +195,26 @@
     window.addEventListener('offline', atualizarStatusRede);
     atualizarStatusRede();
 
- const perguntas = [
-    { id: "p1", texto: "Dossier está com todo o preenchimento ok?" },
-    { id: "p2", texto: "Relatório de metrologia presente no dossier?" },
-    { id: "p3", texto: "Verificar anotação de torques presentes no dossier" },
-    { id: "p4", texto: "Etiqueta de passagem do motor em banco fim de linha" },
-    { id: "p5", texto: "Etiqueta de identificação SE" },
-    { id: "p6", texto: "Motor com Óleo?" },
-    { id: "p7", texto: "Verificar correta vedação do motor (Tampões)" },
-    { id: "p8", texto: "Verificar se não há peças faltantes da DT" },
-    { id: "p9", texto: "As instrumentações estão coerentes com a TIV? (Identificadas)" },
-    { id: "p10", texto: "Registro das faces do motor" },
-    { id: "p11", texto: "Verificar ausência de vazamentos" },
-    { id: "p12", texto: "Registro do número de série do motor" },
-    { id: "p13", texto: "Identificação metálica com SV do motor" },
-    { id: "p14", texto: "Verificar se há degradação nos conectores" },
-    { id: "p15", texto: "Motor precisa estar com polia do encoder montada?" },
-    { id: "p16", texto: "Peças de kit T11+T12 separados/montados conforme solicitado?" },
-    { id: "p17", texto: "Realizado algum realinhamento não previsto na DT?" }
-];
+    const perguntas = [
+        { id: "p1", texto: "Dossier está com todo o preenchimento ok?" },
+        { id: "p2", texto: "Relatório de metrologia presente no dossier?" },
+        { id: "p3", texto: "Verificar anotação de torques presentes no dossier" },
+        { id: "p4", texto: "Etiqueta de passagem do motor em banco fim de linha" },
+        { id: "p5", texto: "Etiqueta de identificação SE" },
+        { id: "p6", texto: "Motor com Óleo?" },
+        { id: "p7", texto: "Verificar correta vedação do motor (Tampões)" },
+        { id: "p8", texto: "Verificar se não há peças faltantes da DT" },
+        { id: "p9", texto: "As instrumentações estão coerentes com a TIV? (Identificadas)" },
+        { id: "p10", texto: "Registro das faces do motor" },
+        { id: "p11", texto: "Verificar ausência de vazamentos" },
+        { id: "p12", texto: "Registro do número de série do motor" },
+        { id: "p13", texto: "Identificação metálica com SV do motor" },
+        { id: "p14", texto: "Verificar se há degradação nos conectores" },
+        { id: "p15", texto: "Motor precisa estar com polia do encoder montada?" },
+        { id: "p16", texto: "Peças de kit T11+T12 separados/montados conforme solicitado?" },
+        { id: "p17", texto: "Realizado algum realinhamento não previsto na DT?" }
+    ];
+
     const area = document.getElementById("areaPerguntas");
     perguntas.forEach((p, index) => {
         arquivosMemoria[p.id] = [];
@@ -174,9 +231,14 @@
                 </div>
                 <div class="row g-2 align-items-start">
                     <div class="col-md-6">
-                        <div class="input-group input-group-sm">
-                            <span class="input-group-text bg-light"><i class="fas fa-camera"></i></span>
-                            <input type="file" class="form-control" accept="image/*" multiple onchange="adicionarFotos(event, '${p.id}')">
+                        <div class="d-flex gap-2">
+                            <button type="button" class="btn btn-primary btn-sm fw-bold flex-fill" onclick="abrirCameraContinua('${p.id}')">
+                                <i class="fas fa-camera me-1"></i> Câmera (Várias)
+                            </button>
+                            <label class="btn btn-outline-secondary btn-sm fw-bold mb-0 flex-fill" style="cursor: pointer;">
+                                <i class="fas fa-images me-1"></i> Galeria
+                                <input type="file" class="d-none" accept="image/*" multiple onchange="adicionarFotos(event, '${p.id}')">
+                            </label>
                         </div>
                         <div id="loading_${p.id}" class="loading-text d-none"><i class="fas fa-spinner fa-spin"></i> Processando e comprimindo fotos...</div>
                         <div id="preview_${p.id}" class="mt-2"></div>
@@ -190,6 +252,132 @@
     });
     document.getElementById('data_verificacao').valueAsDate = new Date();
 
+    // ==========================================
+    // FUNÇÕES DA CÂMERA CONTÍNUA
+    // ==========================================
+    async function abrirCameraContinua(perguntaId) {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            alert("⚠️ Este navegador não suporta câmera embutida (ou a página não está em HTTPS). Use o botão 'Galeria'.");
+            return;
+        }
+
+        perguntaCameraAtual = perguntaId;
+        fotoTemporariaBase64 = null;
+
+        const pObj = perguntas.find(x => x.id === perguntaId);
+        document.getElementById('tituloCameraPergunta').innerText = pObj ? pObj.texto : "Câmera";
+        atualizarContadorCamera();
+
+        // Reseta estado visual para modo vídeo ao vivo
+        document.getElementById('videoCamera').classList.remove('d-none');
+        document.getElementById('previewCaptura').classList.add('d-none');
+        document.getElementById('controlesCaptura').classList.remove('d-none');
+        document.getElementById('controlesConfirmacao').classList.add('d-none');
+
+        try {
+            streamCamera = await navigator.mediaDevices.getUserMedia({
+                video: {
+                    facingMode: { ideal: "environment" },
+                    width: { ideal: 1920 },
+                    height: { ideal: 1080 }
+                },
+                audio: false
+            });
+
+            const video = document.getElementById('videoCamera');
+            video.srcObject = streamCamera;
+
+            if (!modalCameraInstancia) {
+                modalCameraInstancia = new bootstrap.Modal(document.getElementById('modalCameraContinua'));
+            }
+            modalCameraInstancia.show();
+        } catch (err) {
+            console.error("Erro ao abrir câmera:", err);
+            alert("❌ Não foi possível acessar a câmera. Verifique se a permissão foi concedida ao navegador.");
+        }
+    }
+
+    function capturarFotoCamera() {
+        const video = document.getElementById('videoCamera');
+        if (!video.videoWidth || !video.videoHeight) return;
+
+        const canvas = document.createElement('canvas');
+        const MAX_WIDTH = 1200;
+        const MAX_HEIGHT = 1200;
+        let width = video.videoWidth;
+        let height = video.videoHeight;
+
+        if (width > height) {
+            if (width > MAX_WIDTH) { height = Math.round(height * (MAX_WIDTH / width)); width = MAX_WIDTH; }
+        } else {
+            if (height > MAX_HEIGHT) { width = Math.round(width * (MAX_HEIGHT / height)); height = MAX_HEIGHT; }
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0, width, height);
+
+        fotoTemporariaBase64 = canvas.toDataURL('image/jpeg', 0.65);
+        canvas.width = 0;
+        canvas.height = 0;
+
+        // Mostra pré-visualização e botões Repetir / OK
+        const imgPreview = document.getElementById('previewCaptura');
+        imgPreview.src = fotoTemporariaBase64;
+        video.classList.add('d-none');
+        imgPreview.classList.remove('d-none');
+        document.getElementById('controlesCaptura').classList.add('d-none');
+        document.getElementById('controlesConfirmacao').classList.remove('d-none');
+    }
+
+    function repetirFotoCamera() {
+        fotoTemporariaBase64 = null;
+        document.getElementById('previewCaptura').classList.add('d-none');
+        document.getElementById('videoCamera').classList.remove('d-none');
+        document.getElementById('controlesConfirmacao').classList.add('d-none');
+        document.getElementById('controlesCaptura').classList.remove('d-none');
+    }
+
+    function confirmarFotoCamera() {
+        if (fotoTemporariaBase64 && perguntaCameraAtual) {
+            if (!arquivosMemoria[perguntaCameraAtual]) arquivosMemoria[perguntaCameraAtual] = [];
+            arquivosMemoria[perguntaCameraAtual].push({
+                uid: Math.random().toString(36).substr(2, 9),
+                base64: fotoTemporariaBase64,
+                nome: `foto_${Date.now()}.jpg`
+            });
+            renderizarMiniaturas(perguntaCameraAtual);
+            salvarRascunho();
+            atualizarContadorCamera();
+        }
+        // Volta imediatamente para a câmera ao vivo para a próxima foto
+        repetirFotoCamera();
+    }
+
+    function atualizarContadorCamera() {
+        const qtd = (arquivosMemoria[perguntaCameraAtual] || []).length;
+        document.getElementById('contadorFotosCamera').innerText = `${qtd} ${qtd === 1 ? 'foto' : 'fotos'}`;
+    }
+
+    function fecharCameraContinua() {
+        if (streamCamera) {
+            streamCamera.getTracks().forEach(track => track.stop());
+            streamCamera = null;
+        }
+        const video = document.getElementById('videoCamera');
+        video.srcObject = null;
+        fotoTemporariaBase64 = null;
+        perguntaCameraAtual = null;
+
+        if (modalCameraInstancia) {
+            modalCameraInstancia.hide();
+        }
+    }
+
+    // ==========================================
+    // DEMAIS FUNÇÕES DO APP
+    // ==========================================
     function atualizarListaRascunhos() {
         if (!db) return;
         const request = db.transaction(["rascunhos"], "readonly").objectStore("rascunhos").getAll();
@@ -288,7 +476,6 @@
         const input = event.target;
         if (!input.files || input.files.length === 0) return;
 
-        // TRAVA DE SEGURANÇA: Limite de 10 fotos por lote
         if (input.files.length > 10) {
             alert("⚠️ Selecione no máximo 10 fotos por vez. O tablet pode travar se tentar carregar muitas imagens pesadas ao mesmo tempo.");
             input.value = "";
@@ -298,7 +485,6 @@
         const loadingDiv = document.getElementById(`loading_${perguntaId}`);
         loadingDiv.classList.remove('d-none');
 
-        // Loop ASSÍNCRONO: Força o navegador a terminar de processar uma foto antes de começar a próxima
         for (const file of Array.from(input.files)) {
             try {
                 const base64Leve = await comprimirNaEntrada(file);
@@ -325,7 +511,7 @@
         if(!arquivosMemoria[perguntaId]) return;
 
         arquivosMemoria[perguntaId].forEach(item => {
-            const base64Src = item.base64 || ""; // Previne null
+            const base64Src = item.base64 || "";
             const uidSeguro = item.uid || "undefined";
 
             const div = document.createElement('div');
@@ -339,8 +525,6 @@
     }
 
     function removerFoto(perguntaId, fileUid) {
-        // Correção Crítica: Força a comparação das variáveis como Texto (String) 
-        // Isso permite apagar arquivos corrompidos cujo UID virou "undefined" no cache.
         arquivosMemoria[perguntaId] = arquivosMemoria[perguntaId].filter(f => {
             return String(f.uid) !== String(fileUid);
         });
@@ -474,7 +658,6 @@
                 if(y > 280) { doc.addPage(); y = 20; }
             });
 
-            // Como as fotos já estão comprimidas na memória, essa etapa ficou hiper rápida
             const lerImagemDimensao = (base64Str) => {
                 return new Promise((resolve) => {
                     const img = new Image();
@@ -490,7 +673,7 @@
                         if (!item.base64 || item.base64 === "") continue;
 
                         const imgDados = await lerImagemDimensao(item.base64);
-                        if (!imgDados) continue; // Pula fotos que corromperam
+                        if (!imgDados) continue;
 
                         doc.addPage();
                         
