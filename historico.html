@@ -70,6 +70,16 @@
     let todosDossies = [];
     const requestDB = indexedDB.open("QualidadeDB", 2);
 
+    requestDB.onupgradeneeded = function(event) {
+        const dbUpgrade = event.target.result;
+        if (!dbUpgrade.objectStoreNames.contains("rascunhos")) {
+            dbUpgrade.createObjectStore("rascunhos", { keyPath: "sv" });
+        }
+        if (!dbUpgrade.objectStoreNames.contains("historico_pdfs")) {
+            dbUpgrade.createObjectStore("historico_pdfs", { keyPath: "sv" });
+        }
+    };
+
     requestDB.onsuccess = function(event) {
         db = event.target.result;
         carregarHistorico();
@@ -213,7 +223,7 @@
 
                 if (navigator.canShare && navigator.canShare({ files: [arquivoFisico] })) {
                     try {
-                        await navigastor.share({
+                        await navigator.share({
                             files: [arquivoFisico],
                             title: 'Dossiê de Qualidade',
                             text: `Dossiê Finalizado - SV: ${sv}`
