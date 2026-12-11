@@ -3,10 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Qualidade DPU - Envio SharePoint</title>
+    <title>Qualidade DPU - Modo Offline</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
     <style>
         body { background-color: #f3f2f1; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
         .form-header { background-color: #005b9f; color: white; padding: 30px; border-radius: 8px 8px 0 0; }
@@ -16,10 +18,11 @@
         .btn-check:checked + .btn-outline-success { background-color: #198754; color: white; }
         
         .thumb-container { position: relative; width: 65px; height: 65px; border-radius: 6px; overflow: hidden; border: 1px solid #ced4da; box-shadow: 0 2px 4px rgba(0,0,0,0.1); transition: 0.2s; margin-right: 5px; margin-bottom: 5px; display: inline-block;}
-        .thumb-container img { width: 100%; height: 100%; object-fit: cover; cursor: pointer; }
+        .thumb-container img { width: 100%; height: 100%; object-fit: cover; cursor: pointer; background-color: #e9ecef; }
         .thumb-remove { position: absolute; top: 0; right: 0; background: rgba(220, 53, 69, 0.9); color: white; border: none; font-size: 11px; width: 22px; height: 22px; line-height: 22px; text-align: center; cursor: pointer; border-bottom-left-radius: 4px; }
         
         #statusConexao { font-size: 0.85rem; padding: 5px 10px; border-radius: 20px; font-weight: bold; }
+        .loading-text { font-size: 0.85rem; color: #0d6efd; font-weight: bold; margin-top: 5px; }
     </style>
 </head>
 <body class="p-4">
@@ -27,8 +30,8 @@
 <div class="container" style="max-width: 800px;">
     <div class="form-header shadow-sm mb-4 d-flex justify-content-between align-items-center">
         <div>
-            <h2 class="fw-bold m-0"><i class="fas fa-tools me-2"></i> Inspeção SharePoint</h2>
-            <p class="m-0 mt-2 opacity-75">Captura no tablet. Processamento via Python.</p>
+            <h2 class="fw-bold m-0"><i class="fas fa-tools me-2"></i> Inspeção Offline</h2>
+            <p class="m-0 mt-2 opacity-75">100% autônomo no tablet. Os dados geram um PDF de Alta Resolução.</p>
         </div>
         <div class="text-end">
             <span id="statusConexao" class="bg-success text-white d-inline-block mb-2"><i class="fas fa-wifi"></i> Online</span><br>
@@ -49,7 +52,7 @@
             <div id="listaRascunhos" class="d-flex flex-wrap gap-2 mt-3"></div>
 
             <div id="info_motor" class="alert d-none mb-0 py-2 mt-3"></div>
-            <input type="hidden" id="motor_id" value="SHAREPOINT_MODE" required>
+            <input type="hidden" id="motor_id" value="OFFLINE_MODE" required>
         </div>
 
         <div id="areaFormulario" class="d-none">
@@ -77,8 +80,8 @@
                 <button type="button" class="btn btn-warning btn-lg fw-bold shadow w-50" onclick="pausarInspecao()">
                     <i class="fas fa-pause me-2"></i> PAUSAR INSPEÇÃO
                 </button>
-                <button type="button" id="btnExportar" class="btn btn-primary btn-lg fw-bold shadow w-50" onclick="enviarParaSharePoint()">
-                    <i class="fas fa-cloud-upload-alt me-2"></i> ENVIAR PARA PROCESSAMENTO
+                <button type="button" id="btnExportar" class="btn btn-danger btn-lg fw-bold shadow w-50" onclick="gerarPDFOffline()">
+                    <i class="fas fa-check-double me-2"></i> FINALIZAR E COMPARTILHAR
                 </button>
             </div>
         </div>
@@ -105,9 +108,6 @@
     let arquivosMemoria = {};
     let finalizando = false; 
 
-    // Obtém o caminho raiz do site SharePoint atual dinamicamente
-    const basePath = window.location.pathname.split('/SiteAssets')[0] || '';
-
     const requestDB = indexedDB.open("QualidadeDB", 2);
 
     requestDB.onupgradeneeded = function(event) {
@@ -115,10 +115,18 @@
         if (!db.objectStoreNames.contains("rascunhos")) {
             db.createObjectStore("rascunhos", { keyPath: "sv" });
         }
+        if (!db.objectStoreNames.contains("historico_pdfs")) {
+            db.createObjectStore("historico_pdfs", { keyPath: "sv" });
+        }
     };
+    
     requestDB.onsuccess = function(event) { 
         db = event.target.result; 
         atualizarListaRascunhos(); 
+    };
+
+    requestDB.onerror = function(event) {
+        alert("Erro ao acessar o banco de dados do tablet.");
     };
 
     function atualizarStatusRede() {
@@ -128,7 +136,7 @@
             badge.innerHTML = '<i class="fas fa-wifi"></i> Online';
         } else {
             badge.className = "bg-danger text-white d-inline-block mb-2";
-            badge.innerHTML = '<i class="fas fa-plane"></i> Offline (Rascunho Local)';
+            badge.innerHTML = '<i class="fas fa-plane"></i> Desconectado (Modo Nativo)';
         }
     }
     window.addEventListener('online', atualizarStatusRede);
@@ -136,24 +144,24 @@
     atualizarStatusRede();
 
     const perguntas = [
-    { id: "p1", texto: "Dossier está com todo o preenchimento ok?" },
-    { id: "p2", texto: "Relatório de metrologia presente no dossier?" },
-    { id: "p3", texto: "Verificar anotação de torques presentes no dossier" },
-    { id: "p4", texto: "Etiqueta de passagem do motor em banco fim de linha" },
-    { id: "p5", texto: "Etiqueta de identificação SE" },
-    { id: "p6", texto: "Motor com Óleo?" },
-    { id: "p7", texto: "Verificar correta vedação do motor (Tampões)" },
-    { id: "p8", texto: "Verificar se não há peças faltantes da DT" },
-    { id: "p9", texto: "As instrumentações estão coerentes com a TIV? (Identificadas)" },
-    { id: "p10", texto: "Registro das faces do motor" },
-    { id: "p11", texto: "Verificar ausência de vazamentos" },
-    { id: "p12", texto: "Registro do número de série do motor" },
-    { id: "p13", texto: "Identificação metálica com SV do motor" },
-    { id: "p14", texto: "Verificar se há degradação nos conectores" },
-    { id: "p15", texto: "Motor precisa estar com polia do encoder montada?" },
-    { id: "p16", texto: "Peças de kit T11+T12 separados/montados conforme solicitado?" },
-    { id: "p17", texto: "Realizado algum realinhamento não previsto na DT?" }
-];
+        { id: "p1", texto: "Dossier está com todo o preenchimento ok?" },
+        { id: "p2", texto: "Relatório de metrologia presente no dossier?" },
+        { id: "p3", texto: "Verificar anotação de torques presentes no dossier" },
+        { id: "p4", texto: "Etiqueta de passagem do motor em banco fim de linha" },
+        { id: "p5", texto: "Etiqueta de identificação SE" },
+        { id: "p6", texto: "Motor com Óleo?" },
+        { id: "p7", texto: "Verificar correta vedação do motor (Tampões)" },
+        { id: "p8", texto: "Verificar se não há peças faltantes da DT" },
+        { id: "p9", texto: "As instrumentações estão coerentes com a TIV? (Identificadas)" },
+        { id: "p10", texto: "Registro das faces do motor" },
+        { id: "p11", texto: "Verificar ausência de vazamentos" },
+        { id: "p12", texto: "Registro do número de série do motor" },
+        { id: "p13", texto: "Identificação metálica com SV do motor" },
+        { id: "p14", texto: "Verificar se há degradação nos conectores" },
+        { id: "p15", texto: "Motor precisa estar com polia do encoder montada?" },
+        { id: "p16", texto: "Peças de kit T11+T12 separados/montados conforme solicitado?" },
+        { id: "p17", texto: "Realizado algum realinhamento não previsto na DT?" }
+    ];
 
     const area = document.getElementById("areaPerguntas");
     perguntas.forEach((p, index) => {
@@ -175,6 +183,7 @@
                             <span class="input-group-text bg-light"><i class="fas fa-camera"></i></span>
                             <input type="file" class="form-control" accept="image/*" multiple onchange="adicionarFotos(event, '${p.id}')">
                         </div>
+                        <div id="loading_${p.id}" class="loading-text d-none"><i class="fas fa-spinner fa-spin"></i> Processando e comprimindo fotos...</div>
                         <div id="preview_${p.id}" class="mt-2"></div>
                     </div>
                     <div class="col-md-6">
@@ -195,7 +204,7 @@
             container.innerHTML = "";
             
             if(rascunhos.length > 0) {
-                container.innerHTML = `<span class="text-muted small fw-bold w-100 d-block mb-1"><i class="fas fa-clock text-warning"></i> Inspeções Pendentes de Envio:</span>`;
+                container.innerHTML = `<span class="text-muted small fw-bold w-100 d-block mb-1"><i class="fas fa-clock text-warning"></i> Inspeções em Andamento (Pausadas):</span>`;
                 rascunhos.forEach(r => {
                     container.innerHTML += `
                         <button type="button" class="btn btn-warning btn-sm fw-bold shadow-sm text-dark" onclick="retomarRascunho('${r.sv}')">
@@ -230,7 +239,7 @@
         });
 
         const info = document.getElementById('info_motor');
-        info.innerHTML = `✅ Dossiê ativo: <b>${sv}</b>. Preencha e envie para a nuvem.`;
+        info.innerHTML = `✅ Dossiê local ativo: <b>${sv}</b>. Suas fotos e textos serão salvos automaticamente.`;
         info.className = 'alert alert-info mb-0 py-2 mt-3';
         info.classList.remove('d-none');
 
@@ -239,50 +248,119 @@
         carregarRascunho(sv);
     }
 
-    function adicionarFotos(event, perguntaId) {
-        const input = event.target;
-        Array.from(input.files).forEach(file => {
-            file.uid = Math.random().toString(36).substr(2, 9);
-            arquivosMemoria[perguntaId].push(file);
+    const comprimirNaEntrada = (file) => {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => {
+                    try {
+                        const canvas = document.createElement('canvas');
+                        const MAX_WIDTH = 1200;
+                        const MAX_HEIGHT = 1200;
+                        let width = img.width;
+                        let height = img.height;
+
+                        if (width > height) {
+                            if (width > MAX_WIDTH) { height = Math.round(height * (MAX_WIDTH / width)); width = MAX_WIDTH; }
+                        } else {
+                            if (height > MAX_HEIGHT) { width = Math.round(width * (MAX_HEIGHT / height)); height = MAX_HEIGHT; }
+                        }
+
+                        canvas.width = width;
+                        canvas.height = height;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, width, height);
+                        
+                        const base64Comprimido = canvas.toDataURL('image/jpeg', 0.65);
+                        
+                        canvas.width = 0; canvas.height = 0; img.src = "";
+                        
+                        resolve(base64Comprimido);
+                    } catch (err) {
+                        reject(new Error("Falha no Canvas"));
+                    }
+                };
+                img.onerror = () => reject(new Error("Falha na imagem"));
+                img.src = e.target.result;
+            };
+            reader.onerror = () => reject(new Error("Falha de leitura"));
+            reader.readAsDataURL(file); 
         });
-        input.value = ""; 
+    };
+
+    async function adicionarFotos(event, perguntaId) {
+        const input = event.target;
+        if (!input.files || input.files.length === 0) return;
+
+        // TRAVA DE SEGURANÇA: Limite de 10 fotos por lote
+        if (input.files.length > 10) {
+            alert("⚠️ Selecione no máximo 10 fotos por vez. O tablet pode travar se tentar carregar muitas imagens pesadas ao mesmo tempo.");
+            input.value = "";
+            return;
+        }
+
+        const loadingDiv = document.getElementById(`loading_${perguntaId}`);
+        loadingDiv.classList.remove('d-none');
+
+        // Loop ASSÍNCRONO: Força o navegador a terminar de processar uma foto antes de começar a próxima
+        for (const file of Array.from(input.files)) {
+            try {
+                const base64Leve = await comprimirNaEntrada(file);
+                arquivosMemoria[perguntaId].push({
+                    uid: Math.random().toString(36).substr(2, 9),
+                    base64: base64Leve,
+                    nome: file.name
+                });
+            } catch (erro) {
+                console.error(`Erro ao carregar ${file.name}:`, erro);
+            }
+        }
+
+        loadingDiv.classList.add('d-none');
         renderizarMiniaturas(perguntaId);
-        salvarRascunho();
+        salvarRascunho(); 
+        input.value = ""; 
     }
 
     function renderizarMiniaturas(perguntaId) {
         const container = document.getElementById(`preview_${perguntaId}`);
         container.innerHTML = "";
-        arquivosMemoria[perguntaId].forEach(file => {
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                const imgDataUrl = e.target.result;
-                const div = document.createElement('div');
-                div.className = 'thumb-container';
-                div.innerHTML = `
-                    <img src="${imgDataUrl}" onclick="verFotoModal('${imgDataUrl}')">
-                    <button type="button" class="thumb-remove" onclick="removerFoto('${perguntaId}', '${file.uid}')"><i class="fas fa-times"></i></button>
-                `;
-                container.appendChild(div);
-            };
-            reader.readAsDataURL(file);
+        
+        if(!arquivosMemoria[perguntaId]) return;
+
+        arquivosMemoria[perguntaId].forEach(item => {
+            const base64Src = item.base64 || "";
+            const uidSeguro = item.uid || "undefined";
+
+            const div = document.createElement('div');
+            div.className = 'thumb-container';
+            div.innerHTML = `
+                <img src="${base64Src}" onerror="this.src='data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 100 100\'><text x=\'25\' y=\'55\' font-size=\'40\'>❓</text></svg>'" onclick="verFotoModal('${base64Src}')">
+                <button type="button" class="thumb-remove" onclick="removerFoto('${perguntaId}', '${uidSeguro}')"><i class="fas fa-times"></i></button>
+            `;
+            container.appendChild(div);
         });
     }
 
     function removerFoto(perguntaId, fileUid) {
-        arquivosMemoria[perguntaId] = arquivosMemoria[perguntaId].filter(f => f.uid !== fileUid);
+        arquivosMemoria[perguntaId] = arquivosMemoria[perguntaId].filter(f => {
+            return String(f.uid) !== String(fileUid);
+        });
+        
         renderizarMiniaturas(perguntaId);
         salvarRascunho();
     }
 
     function verFotoModal(src) {
+        if(!src || src === "") return;
         document.getElementById('imgZoom').src = src;
         new bootstrap.Modal(document.getElementById('modalFotoZoom')).show();
     }
 
     function pausarInspecao() {
         salvarRascunho();
-        alert("⏸️ Inspeção pausada localmente! Envie quando tiver conexão.");
+        alert("⏸️ Inspeção pausada! Ela ficará salva na aba de andamentos.");
         window.location.reload();
     }
 
@@ -343,95 +421,151 @@
         };
     }
 
-    async function enviarParaSharePoint() {
+    async function gerarPDFOffline() {
         const sv = document.getElementById('busca_sv').value.trim();
         if(!sv) {
-            alert("⚠️ Digite um SV para enviar.");
+            alert("⚠️ Digite um SV para exportar.");
             return;
         }
 
         finalizando = true; 
 
         const btn = document.getElementById('btnExportar');
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i> Enviando dados para nuvem...';
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i> Montando PDF...';
         btn.disabled = true;
 
         try {
-            const digestResp = await fetch(basePath + '/_api/contextinfo', {
-                method: 'POST',
-                headers: { 'Accept': 'application/json;odata=nometadata' }
-            });
-            const digestData = await digestResp.json();
-            const formDigest = digestData.FormDigestValue;
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF('p', 'mm', 'a4'); 
 
-            const respostas = {};
+            doc.setFontSize(16);
+            doc.setFont("helvetica", "bold");
+            doc.text(`DOSSIÊ DE QUALIDADE DPU - SV: ${sv}`, 10, 20);
+            
+            doc.setFontSize(11);
+            doc.setFont("helvetica", "normal");
+            doc.text(`Data da Inspeção: ${document.getElementById('data_verificacao').value}`, 10, 35);
+            doc.text(`Inspetor (Etiqueta SE): ${document.getElementById('identificacao_se').value}`, 10, 45);
+            
+            doc.setFont("helvetica", "bold");
+            doc.text(`Comentário Geral:`, 10, 60);
+            doc.setFont("helvetica", "normal");
+            const comentario = doc.splitTextToSize(document.getElementById('comentario_geral').value || "Sem observações.", 190);
+            doc.text(comentario, 10, 68);
+
+            let y = Math.max(90, 68 + (comentario.length * 6));
+            doc.setFont("helvetica", "bold");
+            doc.text(`Resumo do Checklist:`, 10, y);
+            y += 8;
+            doc.setFontSize(9);
+            doc.setFont("helvetica", "normal");
+
+            const respostasExport = {};
             perguntas.forEach(p => {
                 const radio = document.querySelector(`input[name="resp_${p.id}"]:checked`);
-                respostas[p.id] = {
+                const resp = radio ? radio.value : "Pendente";
+                
+                respostasExport[p.id] = {
                     pergunta: p.texto,
-                    resposta: radio ? radio.value : "Pendente",
+                    resposta: resp,
                     comentario: document.getElementById(`obs_${p.id}`).value
                 };
+
+                const textoLimpo = p.texto.length > 80 ? p.texto.substring(0, 80) + "..." : p.texto;
+                doc.text(`[ ${resp} ] - ${textoLimpo}`, 10, y);
+                y += 6;
+                if(y > 280) { doc.addPage(); y = 20; }
             });
 
-            const itemData = {
-                Title: sv,
-                DataVerificacao: document.getElementById('data_verificacao').value,
-                Inspetor: document.getElementById('identificacao_se').value,
-                Comentario: document.getElementById('comentario_geral').value,
-                ChecklistJSON: JSON.stringify(respostas),
-                StatusProcessamento: 'Aguardando PDF'
+            const lerImagemDimensao = (base64Str) => {
+                return new Promise((resolve) => {
+                    const img = new Image();
+                    img.onload = () => resolve({ src: base64Str, w: img.width, h: img.height });
+                    img.onerror = () => resolve(null);
+                    img.src = base64Str;
+                });
             };
 
-            const itemResp = await fetch(basePath + "/_api/web/lists/getbytitle('FilaDossies')/items", {
-                method: 'POST',
-                headers: {
-                    'Accept': 'application/json;odata=nometadata',
-                    'Content-Type': 'application/json;odata=nometadata',
-                    'X-RequestDigest': formDigest
-                },
-                body: JSON.stringify(itemData)
-            });
-
-            if (!itemResp.ok) throw new Error("Erro ao salvar dados de texto na fila do SharePoint.");
-
-            btn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i> Enviando fotos pesadas...';
-            
             for (const p of perguntas) {
                 if (arquivosMemoria[p.id] && arquivosMemoria[p.id].length > 0) {
-                    let cont = 1;
-                    for (const file of arquivosMemoria[p.id]) {
-                        const nomeArquivo = `${sv}_${p.id}_foto${cont}.jpg`;
+                    for (const item of arquivosMemoria[p.id]) {
+                        if (!item.base64 || item.base64 === "") continue;
+
+                        const imgDados = await lerImagemDimensao(item.base64);
+                        if (!imgDados) continue;
+
+                        doc.addPage();
                         
-                        await fetch(basePath + `/_api/web/lists/getbytitle('FotosDossies')/RootFolder/Files/add(url='${nomeArquivo}', overwrite=true)`, {
-                            method: 'POST',
-                            headers: {
-                                'Accept': 'application/json;odata=nometadata',
-                                'X-RequestDigest': formDigest
-                            },
-                            body: file
-                        });
-                        cont++;
+                        doc.setFontSize(10);
+                        doc.setFont("helvetica", "bold");
+                        const tituloMaiusculo = p.texto.toUpperCase();
+                        doc.text(tituloMaiusculo, 10, 15);
+
+                        const pageWidth = doc.internal.pageSize.getWidth();
+                        const pageHeight = doc.internal.pageSize.getHeight();
+                        
+                        const maxImgWidth = pageWidth - 20; 
+                        const maxImgHeight = pageHeight - 30; 
+                        
+                        const ratio = Math.min(maxImgWidth / imgDados.w, maxImgHeight / imgDados.h);
+                        
+                        const finalWidth = imgDados.w * ratio;
+                        const finalHeight = imgDados.h * ratio;
+
+                        const eixoX = (pageWidth - finalWidth) / 2;
+
+                        doc.addImage(imgDados.src, 'JPEG', eixoX, 22, finalWidth, finalHeight);
                     }
                 }
             }
 
-            alert("✅ Dossiê enviado com sucesso para a Fila do SharePoint!\n\nO servidor Python interno fará a compilação do PDF.");
-            apagarRascunhoAoFinalizar(sv);
+            const nomeArquivoFinal = `DOSSIE_QUALIDADE_SV_${sv}.pdf`;
+            const pdfBlob = doc.output('blob');
+            
+            const registroHistorico = {
+                sv: sv,
+                data_verificacao: document.getElementById('data_verificacao').value,
+                inspetor: document.getElementById('identificacao_se').value,
+                arquivo_pdf: pdfBlob,
+                data_criacao: new Date().toLocaleString('pt-BR'),
+                respostas_texto: respostasExport
+            };
+            db.transaction(["historico_pdfs"], "readwrite").objectStore("historico_pdfs").put(registroHistorico);
+
+            const arquivoFisico = new File([pdfBlob], nomeArquivoFinal, { type: 'application/pdf' });
+
+            if (navigator.canShare && navigator.canShare({ files: [arquivoFisico] })) {
+                try {
+                    await navigator.share({
+                        files: [arquivoFisico],
+                        title: 'Dossiê de Qualidade',
+                        text: `Dossiê Finalizado - SV: ${sv}`
+                    });
+                    apagarRascunhoAoFinalizar(sv);
+                } catch (error) {
+                    doc.save(nomeArquivoFinal);
+                    alert(`✅ Guardado em Downloads: ${nomeArquivoFinal}`);
+                    apagarRascunhoAoFinalizar(sv);
+                }
+            } else {
+                doc.save(nomeArquivoFinal);
+                alert(`✅ Guardado em Downloads: ${nomeArquivoFinal}\n\nEnvie manualmente para o OneDrive.`);
+                apagarRascunhoAoFinalizar(sv);
+            }
 
         } catch (error) {
             console.error(error);
-            alert(`❌ Falha na comunicação com o SharePoint:\n\n${error.message}\n\nVerifique sua conexão ou a existência das Listas FilaDossies/FotosDossies.`);
-            btn.innerHTML = '<i class="fas fa-cloud-upload-alt me-2"></i> TENTAR ENVIAR NOVAMENTE';
-            btn.disabled = false;
-            finalizando = false;
+            alert(`❌ Falha no Processamento:\n\n${error.message}`);
         }
+
+        btn.innerHTML = '<i class="fas fa-file-pdf me-2"></i> FINALIZAR E COMPARTILHAR PDF';
+        btn.disabled = false;
     }
 
     function apagarRascunhoAoFinalizar(sv) {
         if (!db) return;
         db.transaction(["rascunhos"], "readwrite").objectStore("rascunhos").delete(sv);
-        setTimeout(() => { window.location.reload(); }, 1500);
+        setTimeout(() => { window.location.reload(); }, 2000);
     }
 </script>
 </body>
