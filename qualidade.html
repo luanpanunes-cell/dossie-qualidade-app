@@ -581,10 +581,31 @@
                 if(y > 280) { doc.addPage(); y = 20; }
             });
 
-            const lerImagemDimensao = (base64Str) => {
+            // Normaliza a imagem via Canvas para remover a tag EXIF do iPad/celular
+            // e garantir que as dimensões reais dos pixels batam 100% com o jsPDF (sem esticar)
+            const normalizarImagemParaPDF = (base64Str) => {
                 return new Promise((resolve) => {
                     const img = new Image();
-                    img.onload = () => resolve({ src: base64Str, w: img.width, h: img.height });
+                    img.onload = () => {
+                        try {
+                            const w = img.naturalWidth || img.width;
+                            const h = img.naturalHeight || img.height;
+                            if (!w || !h) { resolve(null); return; }
+
+                            const canvas = document.createElement('canvas');
+                            canvas.width = w;
+                            canvas.height = h;
+                            const ctx = canvas.getContext('2d');
+                            ctx.drawImage(img, 0, 0, w, h);
+
+                            const jpegLimpo = canvas.toDataURL('image/jpeg', 0.85);
+                            canvas.width = 0;
+                            canvas.height = 0;
+                            resolve({ src: jpegLimpo, w: w, h: h });
+                        } catch (e) {
+                            resolve(null);
+                        }
+                    };
                     img.onerror = () => resolve(null);
                     img.src = base64Str;
                 });
@@ -596,7 +617,7 @@
                         const base64Foto = await extrairBase64ParaPDF(item);
                         if (!base64Foto) continue;
 
-                        const imgDados = await lerImagemDimensao(base64Foto);
+                        const imgDados = await normalizarImagemParaPDF(base64Foto);
                         if (!imgDados) continue;
 
                         doc.addPage();
@@ -610,16 +631,19 @@
                         const pageHeight = doc.internal.pageSize.getHeight();
                         
                         const maxImgWidth = pageWidth - 20; 
-                        const maxImgHeight = pageHeight - 30; 
+                        const maxImgHeight = pageHeight - 35; 
                         
-                        const ratio = Math.min(maxImgWidth / imgDados.w, maxImgHeight / imgDados.h);
+                        // Usa as propriedades exatas lidas pelo próprio jsPDF
+                        const props = doc.getImageProperties(imgDados.src);
+                        const ratio = Math.min(maxImgWidth / props.width, maxImgHeight / props.height);
                         
-                        const finalWidth = imgDados.w * ratio;
-                        const finalHeight = imgDados.h * ratio;
+                        const finalWidth = props.width * ratio;
+                        const finalHeight = props.height * ratio;
 
                         const eixoX = (pageWidth - finalWidth) / 2;
+                        const eixoY = 22 + ((maxImgHeight - finalHeight) / 2);
 
-                        doc.addImage(imgDados.src, 'JPEG', eixoX, 22, finalWidth, finalHeight);
+                        doc.addImage(imgDados.src, 'JPEG', eixoX, eixoY, finalWidth, finalHeight);
                     }
                 }
             }
